@@ -7,12 +7,13 @@
 #  hashrates read in TH/s and shares are heavy. NVIDIA is where pearlhash
 #  runs best (RTX 4090 ~230-290 TH/s, RTX 5090 ~320 TH/s).
 #
-#  Ships THREE miners and lets the entrypoint pick the first one that actually
-#  produces accepted shares on the node it lands on (default order from the
-#  Salad results on two Ampere hosts, SRBMiner > BzMiner > krig):
-#    1. SRBMiner-MULTI (pearlhash on NVIDIA, 2% devfee)
-#    2. BzMiner        (pearl on NVIDIA, 2% devfee)
-#    3. krig-miner     (Kryptex; CUDA backend, 0% devfee)
+#  Ships FOUR miners and lets the entrypoint pick the first one that actually
+#  produces accepted shares on the node it lands on (default order puts
+#  PeakMiner first for NVIDIA RTX 30xx-50xx, falling back to SRB > Bz > krig):
+#    1. PeakMiner      (pearlhash on NVIDIA RTX 20xx-50xx, 2% devfee)
+#    2. SRBMiner-MULTI (pearlhash on NVIDIA, 2% devfee)
+#    3. BzMiner        (pearl on NVIDIA, 2% devfee)
+#    4. krig-miner     (Kryptex; CUDA backend, 0% devfee)
 #  WildRig is NOT included: it is OpenCL-only, and NVIDIA's WSL driver ships no
 #  OpenCL (clinfo lists zero platforms on Salad nodes; NVIDIA's CUDA-on-WSL
 #  guide lists OpenCL as not supported). Three Salad hosts, zero hashes.
@@ -52,7 +53,7 @@
 #    Environment Variables:
 #      WALLET = <your Pearl address, prl1p...>   (REQUIRED)
 #      POOL   = <pool host:port>                 (see options below)
-#      MINERS = optional; default "srb bz krig"
+#      MINERS = optional; default "peak srb bz krig"
 #      WORKER = optional; Salad's machine id is used automatically if unset
 #
 #  ---- POOL options ---------------------------------------------------------
@@ -124,12 +125,25 @@ RUN sed -i 's|http://|https://|g' /etc/apt/sources.list.d/*.sources /etc/apt/sou
 # directory contains it to /opt/<name>. That way a version bump can't break
 # the build because the archive layout changed.
 
+# --- 0. PeakMiner -----------------------------------------------------------
+# 2.22.3 (3 Dec): NVIDIA RTX 20xx/30xx/40xx/50xx (pearlhash, 2% devfee).
+# Standalone Linux x86_64 binary with CUDA 12 runtime bundled; SHA-256 is
+# GitHub's release asset digest.
+ARG PEAK_VERSION=2.22.3
+ARG PEAK_SHA256=744a1bd8484d220b67dee554ba5d7da57ba8c9aec522e74486ddc740cdd00d28
+RUN mkdir -p /opt/peak \
+ && wget -qO /opt/peak/peakminer \
+      https://github.com/peakminer/peakminer/releases/download/v${PEAK_VERSION}/peakminer-${PEAK_VERSION}-linux-x86_64 \
+ && echo "${PEAK_SHA256}  /opt/peak/peakminer" | sha256sum -c - \
+ && chmod +x /opt/peak/peakminer \
+ && ls -la /opt/peak
+
 # --- 1. krig-miner (Kryptex) -------------------------------------------------
-# 1.5.3 (30 Sep): 0 % devfee on Kryptex, 3 % on other pools; no Pearl speed
-# change. Same linux-x64 archive as the AMD image. SHA-256s in this file are the
-# GitHub release asset digests.
-ARG KRIG_VERSION=1.5.3
-ARG KRIG_SHA256=438752a8c9878d37340fcc2e77c540c83b49130d6ce3802bf02b7e4a107698f2
+# 1.8.2 (19 Nov): 0 % devfee on Kryptex, 3 % on other pools; Pearl RTX 50xx
+# improvements. Same linux-x64 archive as the AMD image. SHA-256s in this file
+# are the GitHub release asset digests.
+ARG KRIG_VERSION=1.8.2
+ARG KRIG_SHA256=7a104c3dba3a41b9787fc43413f0cedaae78dab4284ab856633821161634c01d
 RUN wget -qO /tmp/krig.tgz \
       https://github.com/kryptex/krig-miner/releases/download/v${KRIG_VERSION}/krig-miner-${KRIG_VERSION}-linux-x64.tar.gz \
  && echo "${KRIG_SHA256}  /tmp/krig.tgz" | sha256sum -c - \
@@ -141,15 +155,11 @@ RUN wget -qO /tmp/krig.tgz \
  && ls -la /opt/krig
 
 # --- 2. SRBMiner-MULTI ------------------------------------------------------
-# 3.7.9 (20 Oct): "Improved efficiency on algorithm 'pearlhash' for NVIDIA 5000 series"; 3.7.8 (19 Oct): improved
-# efficiency for 3000/4000/5000 and "Fixed NVIDIA 5000 series on newer drivers (615+)" (v1.6.13, 21 Oct: the user saw
-# SRBMiner not working on 5090s - assumed the 615+ driver fault; SHA-256 = GitHub's asset digest).
-# 3.7.7 (18 Oct): "Improvements on algorithm 'pearlhash' for NVIDIA 3000, 4000 and
-# 5000 series"; 3.7.6 (14 Oct) 3000/4000; 3.7.5 (10 Oct) minor 5000; 3.7.4 (9 Oct)
-# 2000/5000; 3.7.3 (7 Oct) new kernels default on Ampere/Ada/Blackwell; 3.7.2
-# experimental. 3.7.1 (29 Sep) did 309-317 TH/s on an RTX 4090 on Runpod 18 Oct.
-ARG SRB_VERSION=3.7.9
-ARG SRB_SHA256=f0cfca82411fdf2245422db1d5989ce3f5e5b746ec776581853af5705f2b9a7f
+# 3.9.3 (3 Dec): efficiency improvements on 'pearlhash' for NVIDIA 2000/3000/
+# 4000/5000 GPUs and improved efficiency fine-tuner. SHA-256 = GitHub's asset
+# digest.
+ARG SRB_VERSION=3.9.3
+ARG SRB_SHA256=cd0643aa09052229e6238b7121b3384b329b1d9757b735047c923d71ddbd2476
 RUN wget -qO /tmp/srb.tgz \
       https://github.com/doktor83/SRBMiner-Multi/releases/download/${SRB_VERSION}/SRBMiner-Multi-$(echo ${SRB_VERSION} | tr . -)-Linux.tar.gz \
  && echo "${SRB_SHA256}  /tmp/srb.tgz" | sha256sum -c - \
@@ -160,11 +170,10 @@ RUN wget -qO /tmp/srb.tgz \
  && ls -la /opt/srb
 
 # --- 3. BzMiner --------------------------------------------------------------
-# 100.45 (2 Oct): "improvements (~2%) on pearl for nvidia" and "fixed an issue with
-# pools being unable to reconnect"; does not hash on Ada (sm_89) - keep bz out of
-# 4090/4080/4070 groups. 100.40 (26 Sep): "Big Nvidia & AMD pearl optimizations".
-ARG BZ_VERSION=100.45
-ARG BZ_SHA256=e52cceefb78b88dd57197dd833c17424fa40644b7d49b4c194f74efeb3d5054c
+# 100.93 (7 Dec): Pearl efficiency improvements on RTX 5070 / 5060 Ti, fewer
+# shares lost on devfee switch. SHA-256 = GitHub's asset digest.
+ARG BZ_VERSION=100.93
+ARG BZ_SHA256=f36fe5992f2fca26dd049d4259ad342146a38e6e488012852a99e2d00a2aa680
 RUN wget -qO /tmp/bz.tgz \
       https://github.com/bzminer/bzminer/releases/download/v${BZ_VERSION}/bzminer_v${BZ_VERSION}_linux.tar.gz \
  && echo "${BZ_SHA256}  /tmp/bz.tgz" | sha256sum -c - \
@@ -178,12 +187,12 @@ RUN wget -qO /tmp/bz.tgz \
 # nodes. The entrypoint reports "not installed" if MINERS names it.)
 
 # Runtime defaults - override these in the SaladCloud env vars.
-# MINERS order is the measured Ampere ranking; the entrypoint still falls
-# through to the next miner if the first can't get a share on a node.
+# PeakMiner is first priority on NVIDIA RTX 30xx-50xx; the entrypoint still
+# falls through to the next miner if the first can't get a share on a node.
 ENV POOL=stratum+ssl://prl.kryptex.network:8048 \
     WALLET=REPLACE_WITH_YOUR_WALLET \
     WORKER=salad01 \
-    MINERS="srb bz krig" \
+    MINERS="peak srb bz krig" \
     NO_SHARE_TIMEOUT=600
 
 # Tells common.sh which GPU readiness check and miner flags to use.

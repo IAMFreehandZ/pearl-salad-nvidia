@@ -33,7 +33,8 @@ jobs:
           docker run --rm --entrypoint sh "$IMG" -c '
             set -e
             apt-get update -qq >/dev/null && apt-get install -y -qq binutils file >/dev/null
-            for b in /opt/krig/krig-miner /opt/srb/SRBMiner-MULTI /opt/bz/bzminer /opt/wildrig/wildrig-multi; do
+            for b in /opt/peak/peakminer /opt/krig/krig-miner /opt/srb/SRBMiner-MULTI /opt/bz/bzminer /opt/wildrig/wildrig-multi; do
+              [ -e "$b" ] || continue
               echo "=================================================================="
               echo "== $b"
               file -b "$b" | cut -c1-120

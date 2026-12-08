@@ -873,6 +873,7 @@ pool_check_or_reallocate() {
 # ---------------------------------------------------------------------------
 # Print the miner command for a given name. Every miner spells the algorithm
 # differently, so it is hardcoded per miner rather than taken from an env var:
+#   peak    --coin pearl
 #   krig    --coin pearl        (aliases: prl, pearlhash)
 #   srb     --algorithm pearlhash
 #   bz      -a pearl
@@ -884,6 +885,12 @@ miner_cmd() {
     krig_backend="--no-cuda"; wildrig_platform="amd"
   fi
   case "$1" in
+    peak)
+      # PeakMiner auto-detects TLS/SSL from POOL (or honours stratum+ssl://).
+      # -u is sent verbatim, so WALLET.WORKER works across Kryptex and HeroMiners.
+      echo "$MINER_ROOT/peak/peakminer" --coin "${PEAK_COIN:-pearl}" -o "$POOL" -u "$USER_ARG" -p x \
+        --no-color --no-tips -i "${PEAK_STATUS_INTERVAL:-60}" ${PEAK_EXTRA_ARGS:-}
+      ;;
     krig)
       # krig's own docs use WALLET/WORKER, not WALLET.WORKER. KRIG_COIN: pearl (default) or
       # quantus (QTC, e.g. POOL=stratum+ssl://qtc-us.kryptex.network:8049 and a QTC WALLET).
@@ -920,6 +927,7 @@ miner_cmd() {
 # hashrate has to be scaled by (100 - devfee) to compare what actually pays.
 miner_devfee() {
   case "$1" in
+    peak)    echo 2 ;;   # PeakMiner pearlhash
     krig)    echo 0 ;;   # Kryptex's own miner
     srb)     echo 2 ;;   # SRBMiner-MULTI pearlhash
     bz)      echo 2 ;;   # BzMiner pearl
@@ -934,6 +942,12 @@ miner_skip_reason() {
     echo "not installed in this image"
   elif [ "$1" = krig ] && [ "${KRIG_OK:-0}" = 0 ]; then
     echo "only works with Kryptex pools (POOL=$POOL)"
+  elif [ "$1" = peak ] && [ "$MINER_VENDOR" != nvidia ]; then
+    echo "PeakMiner pearlhash is NVIDIA-only"
+  elif [ "$1" = peak ]; then
+    case "${GPU_DESC:-}" in
+      *GTX*) echo "PeakMiner pearlhash requires RTX 20xx/30xx/40xx/50xx (found $GPU_DESC)" ;;
+    esac
   fi
 }
 
@@ -952,23 +966,28 @@ miner_skip_reason() {
 # / "accepted connection" and could lock MINERS onto a miner that isn't hashing).
 #   BzMiner  "pearl hashrate 34.12th  shares=0"       -> must not count (seen on Salad)
 #   BzMiner  "... shares=3"                            -> counts
+#   PeakMiner "Total  65.3 TH/s  0 / 0  ..."           -> must not count
+#   PeakMiner "Total  65.3 TH/s  98 / 0  ..."          -> counts
 has_accepted() {
-  grep -iE 'accept|shares=' "$1" 2>/dev/null \
+  grep -iE 'accept|shares=|total[[:space:]].*[kmgtp]?h/s' "$1" 2>/dev/null \
     | grep -viE 'no accepted|not accepted|accepting|accepted connection' \
     | awk '
       { l = tolower($0); gsub(/\033\[[0-9;]*[a-z]/, "", l) }
       l ~ /shares=[0-9]+/      { if (l ~ /shares=[1-9]/) found = 1; next }
       l ~ /[0-9]+ accepted/    { if (l ~ /(^|[^0-9.])[1-9][0-9]* accepted/) found = 1; next }
       l ~ /accepted:? *[-0-9]/ { if (l ~ /accepted:? *[1-9]/) found = 1; next }
+      l ~ /total[ \t]+[0-9]+(\.[0-9]+)? *[kmgtp]?h\/s[ \t]+[0-9]+ *\/ *[0-9]+/ {
+        if (l ~ /total[ \t]+[0-9]+(\.[0-9]+)? *[kmgtp]?h\/s[ \t]+[1-9][0-9]* *\/ *[0-9]+/) found = 1; next
+      }
       l ~ /shares? accepted|accepted shares?|accepted \(|accepted \[|accepted!/ { found = 1 }
       END { exit found ? 0 : 1 }'
 }
 
 # Best-effort accepted-share COUNT, same rules as has_accepted: the highest
-# running counter seen ("N accepted" / "Accepted: N"), or the number of
-# per-share lines, whichever is larger.
+# running counter seen ("N accepted" / "Accepted: N" / PeakMiner "Total ... N / M"),
+# or the number of per-share lines, whichever is larger.
 count_accepted() {
-  grep -iE 'accept|shares=' "$1" 2>/dev/null \
+  grep -iE 'accept|shares=|total[[:space:]].*[kmgtp]?h/s' "$1" 2>/dev/null \
     | grep -viE 'no accepted|not accepted|accepting|accepted connection' \
     | awk '
       { l = tolower($0); gsub(/\033\[[0-9;]*[a-z]/, "", l) }
@@ -981,12 +1000,17 @@ count_accepted() {
       l ~ /accepted:? *[0-9]+/ {
         match(l, /accepted:? *[0-9]+/); s = substr(l, RSTART, RLENGTH); gsub(/[^0-9]/, "", s)
         if (s + 0 > maxc) maxc = s + 0; next }
+      l ~ /total[ \t]+[0-9]+(\.[0-9]+)? *[kmgtp]?h\/s[ \t]+[0-9]+ *\/ *[0-9]+/ {
+        sub(/^.*h\/s[ \t]+/, "", l); n = l + 0
+        if (n > maxc) maxc = n; next }
       l ~ /shares? accepted|accepted shares?|accepted \(|accepted \[|accepted!/ { cnt++ }
       END { print (cnt > maxc ? cnt : maxc) + 0 }'
 }
 
 # Reported hashrate in TH/s: prints "<median> <samples>". Each miner prints
 # its rate differently, so this is deliberately loose. Formats seen on Salad:
+#   peak     "Total       65.3 TH/s   98 / 0   eff 100.0%   42W   1554 GH/W"
+#            plus per-GPU rows (Total wins so GPUs are not double-counted)
 #   krig     "Total: 51.87 TH/s shares: 0 accepted ..."   and a per-GPU line
 #   SRBMiner "#0  Radeon RX 9060 XT   42.27 TH/s ..."     plus "1 hr 0.00 H/s"
 #            averages that are zero until the window fills

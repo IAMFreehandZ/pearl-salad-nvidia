@@ -23,6 +23,13 @@ on:
     branches: [main]
     tags: ['v*.*.*']
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref or commit SHA to build (defaults to triggering commit)
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -35,10 +42,14 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || '' }}
       - name: Syntax (dash -n)
-        run: dash -n common.sh && dash -n entrypoint.sh
+        run: dash -n common.sh && dash -n entrypoint.sh && dash -n bench.sh
       - name: GPU class check (EXPECT_GPU)
         run: dash tests/gpu-class-check.sh
+      - name: Miner log parsers (PeakMiner / SRB / Bz / krig)
+        run: dash tests/miner-parsers.sh
 
   build:
     needs: test
@@ -53,6 +64,8 @@ jobs:
             image: pearl-salad-nvidia-bench
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || '' }}
 
       - uses: docker/setup-buildx-action@v3
 

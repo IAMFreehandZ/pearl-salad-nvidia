@@ -1,0 +1,91 @@
+# Automatically checks GitHub Releases for PeakMiner, SRBMiner-MULTI, BzMiner,
+# and krig-miner on a daily schedule (or on manual trigger). When any miner has
+# a newer release, it updates the version + SHA-256 ARGs in Dockerfile, commits
+# to main, and immediately rebuilds & pushes the GHCR container packages
+# (:latest and :sha-<short>) via build.yml.
+name: update-miners
+
+on:
+  schedule:
+    # Daily at 06:00 UTC
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Check for updates without committing or building
+        type: boolean
+        default: false
+      bump_tag:
+        description: Also create and push the next patch tag (vX.Y.Z+1)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: update-miners
+  cancel-in-progress: false
+
+jobs:
+  check-and-update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      updated: ${{ steps.check.outputs.updated }}
+      summary: ${{ steps.check.outputs.summary }}
+      commit_sha: ${{ steps.commit.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check & update miner versions in Dockerfile
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "${{ inputs.dry_run }}" = "true" ]; then
+            python3 scripts/update-miners.py --check || [ $? -eq 2 ]
+          else
+            python3 scripts/update-miners.py
+          fi
+
+      - name: Commit and push Dockerfile update
+        id: commit
+        if: steps.check.outputs.updated == 'true' && inputs.dry_run != true
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Dockerfile
+          git commit -m "chore(miners): update ${{ steps.check.outputs.summary }}"
+          git push origin HEAD:main
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+          if [ "${{ inputs.bump_tag }}" = "true" ]; then
+            latest_tag="$(git tag --list 'v*.*.*' --sort=-v:refname | head -n 1)"
+            if [ -n "$latest_tag" ]; then
+              IFS=. read -r major minor patch <<EOF
+          ${latest_tag#v}
+          EOF
+              next_tag="v${major}.${minor}.$((patch + 1))"
+            else
+              next_tag="v1.0.0"
+            fi
+            git tag -a "$next_tag" -m "Automated miner update: ${{ steps.check.outputs.summary }}"
+            git push origin "$next_tag"
+            echo "Tagged $next_tag"
+          fi
+
+  # Commits pushed by GITHUB_TOKEN do not trigger on: push workflows, so call
+  # build.yml directly on the newly pushed commit to update GHCR :latest.
+  build-and-push:
+    needs: check-and-update
+    if: needs.check-and-update.outputs.updated == 'true' && inputs.dry_run != true
+    uses: ./.github/workflows/build.yml
+    with:
+      ref: ${{ needs.check-and-update.outputs.commit_sha }}
+    permissions:
+      contents: read
+      packages: write

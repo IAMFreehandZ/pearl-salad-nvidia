@@ -19,7 +19,7 @@ trap cleanup TERM INT
 ship_start
 check_wallet
 
-MINERS="${MINERS:-krig srb bz wildrig}"
+MINERS="${MINERS:-peak srb bz krig wildrig}"
 # Pearl shares are STARK proofs; on a weak card at a not-yet-adjusted pool
 # difficulty the first one can take several minutes, so give it 10.
 NO_SHARE_TIMEOUT="${NO_SHARE_TIMEOUT:-600}"
