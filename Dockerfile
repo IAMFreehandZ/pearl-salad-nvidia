@@ -129,8 +129,8 @@ RUN sed -i 's|http://|https://|g' /etc/apt/sources.list.d/*.sources /etc/apt/sou
 # 2.22.3 (3 Dec): NVIDIA RTX 20xx/30xx/40xx/50xx (pearlhash, 2% devfee).
 # Standalone Linux x86_64 binary with CUDA 12 runtime bundled; SHA-256 is
 # GitHub's release asset digest.
-ARG PEAK_VERSION=2.22.3
-ARG PEAK_SHA256=744a1bd8484d220b67dee554ba5d7da57ba8c9aec522e74486ddc740cdd00d28
+ARG PEAK_VERSION=2.22.5
+ARG PEAK_SHA256=f9595e35e54106e715eabf6a34883980b6235193959df89e4cf5fd4c8aaa0951
 RUN mkdir -p /opt/peak \
  && wget -qO /opt/peak/peakminer \
       https://github.com/peakminer/peakminer/releases/download/v${PEAK_VERSION}/peakminer-${PEAK_VERSION}-linux-x86_64 \
@@ -158,8 +158,8 @@ RUN wget -qO /tmp/krig.tgz \
 # 3.9.3 (3 Dec): efficiency improvements on 'pearlhash' for NVIDIA 2000/3000/
 # 4000/5000 GPUs and improved efficiency fine-tuner. SHA-256 = GitHub's asset
 # digest.
-ARG SRB_VERSION=3.9.3
-ARG SRB_SHA256=cd0643aa09052229e6238b7121b3384b329b1d9757b735047c923d71ddbd2476
+ARG SRB_VERSION=3.9.4
+ARG SRB_SHA256=563a8cb74af05a9909e7604ee337a9fd3ae8986815430eca7fa7b2e1972fd075
 RUN wget -qO /tmp/srb.tgz \
       https://github.com/doktor83/SRBMiner-Multi/releases/download/${SRB_VERSION}/SRBMiner-Multi-$(echo ${SRB_VERSION} | tr . -)-Linux.tar.gz \
  && echo "${SRB_SHA256}  /tmp/srb.tgz" | sha256sum -c - \
