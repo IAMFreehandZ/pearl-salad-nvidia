@@ -129,8 +129,8 @@ RUN sed -i 's|http://|https://|g' /etc/apt/sources.list.d/*.sources /etc/apt/sou
 # 2.22.3 (3 Dec): NVIDIA RTX 20xx/30xx/40xx/50xx (pearlhash, 2% devfee).
 # Standalone Linux x86_64 binary with CUDA 12 runtime bundled; SHA-256 is
 # GitHub's release asset digest.
-ARG PEAK_VERSION=2.22.5
-ARG PEAK_SHA256=f9595e35e54106e715eabf6a34883980b6235193959df89e4cf5fd4c8aaa0951
+ARG PEAK_VERSION=2.22.6
+ARG PEAK_SHA256=b300e8ab3a2f66f349e1c56c6d6fecc3e61080db2edb5c79f74762a18e5706d9
 RUN mkdir -p /opt/peak \
  && wget -qO /opt/peak/peakminer \
       https://github.com/peakminer/peakminer/releases/download/v${PEAK_VERSION}/peakminer-${PEAK_VERSION}-linux-x86_64 \
@@ -172,8 +172,8 @@ RUN wget -qO /tmp/srb.tgz \
 # --- 3. BzMiner --------------------------------------------------------------
 # 100.93 (7 Dec): Pearl efficiency improvements on RTX 5070 / 5060 Ti, fewer
 # shares lost on devfee switch. SHA-256 = GitHub's asset digest.
-ARG BZ_VERSION=100.94
-ARG BZ_SHA256=d7f45ed7abef1482e2ce6867f1c8bc11591e32a1c905b0c56984abd7120627c3
+ARG BZ_VERSION=100.96
+ARG BZ_SHA256=43fc80b0cb4926e919ae427d15f990a1c8dd27fed638fc6f4ddab7b9b88b155c
 RUN wget -qO /tmp/bz.tgz \
       https://github.com/bzminer/bzminer/releases/download/v${BZ_VERSION}/bzminer_v${BZ_VERSION}_linux.tar.gz \
  && echo "${BZ_SHA256}  /tmp/bz.tgz" | sha256sum -c - \
