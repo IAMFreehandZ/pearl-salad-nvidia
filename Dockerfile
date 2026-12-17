@@ -172,8 +172,8 @@ RUN wget -qO /tmp/srb.tgz \
 # --- 3. BzMiner --------------------------------------------------------------
 # 100.93 (7 Dec): Pearl efficiency improvements on RTX 5070 / 5060 Ti, fewer
 # shares lost on devfee switch. SHA-256 = GitHub's asset digest.
-ARG BZ_VERSION=100.97
-ARG BZ_SHA256=47d44fd64412ece055028482e6c98e85d38f7257d90403c97a2f6a1f2957200e
+ARG BZ_VERSION=100.98
+ARG BZ_SHA256=efded9976b4c4ac35b0826db295e376a8103b325bc85aacd358f90f0f92242ea
 RUN wget -qO /tmp/bz.tgz \
       https://github.com/bzminer/bzminer/releases/download/v${BZ_VERSION}/bzminer_v${BZ_VERSION}_linux.tar.gz \
  && echo "${BZ_SHA256}  /tmp/bz.tgz" | sha256sum -c - \
