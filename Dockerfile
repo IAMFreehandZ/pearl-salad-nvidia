@@ -158,8 +158,8 @@ RUN wget -qO /tmp/krig.tgz \
 # 3.9.3 (3 Dec): efficiency improvements on 'pearlhash' for NVIDIA 2000/3000/
 # 4000/5000 GPUs and improved efficiency fine-tuner. SHA-256 = GitHub's asset
 # digest.
-ARG SRB_VERSION=3.9.7
-ARG SRB_SHA256=6ad2e41226f380ad067395a8a87da5a5833415ef523e1afcc04f45f7c9012c60
+ARG SRB_VERSION=3.9.8
+ARG SRB_SHA256=43f8d909eee91c83c3f6c72e5b0e5791d09cb52e5addcb5c46bed8346aa957fc
 RUN wget -qO /tmp/srb.tgz \
       https://github.com/doktor83/SRBMiner-Multi/releases/download/${SRB_VERSION}/SRBMiner-Multi-$(echo ${SRB_VERSION} | tr . -)-Linux.tar.gz \
  && echo "${SRB_SHA256}  /tmp/srb.tgz" | sha256sum -c - \
