@@ -129,8 +129,8 @@ RUN sed -i 's|http://|https://|g' /etc/apt/sources.list.d/*.sources /etc/apt/sou
 # 2.22.3 (3 Dec): NVIDIA RTX 20xx/30xx/40xx/50xx (pearlhash, 2% devfee).
 # Standalone Linux x86_64 binary with CUDA 12 runtime bundled; SHA-256 is
 # GitHub's release asset digest.
-ARG PEAK_VERSION=2.22.6
-ARG PEAK_SHA256=b300e8ab3a2f66f349e1c56c6d6fecc3e61080db2edb5c79f74762a18e5706d9
+ARG PEAK_VERSION=2.22.7
+ARG PEAK_SHA256=a7ee4af473dc78b3d09e1912361bdd4ae6a91cbd94e7fcc2d66c085009612144
 RUN mkdir -p /opt/peak \
  && wget -qO /opt/peak/peakminer \
       https://github.com/peakminer/peakminer/releases/download/v${PEAK_VERSION}/peakminer-${PEAK_VERSION}-linux-x86_64 \
