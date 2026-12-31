@@ -7,9 +7,11 @@
 #  hashrates read in TH/s and shares are heavy. NVIDIA is where pearlhash
 #  runs best (RTX 4090 ~230-290 TH/s, RTX 5090 ~320 TH/s).
 #
-#  Ships FOUR miners and lets the entrypoint pick the first one that actually
+#  Ships FIVE miners and lets the entrypoint pick the first one that actually
 #  produces accepted shares on the node it lands on (default order puts
-#  PeakMiner first for NVIDIA RTX 30xx-50xx, falling back to SRB > Bz > krig):
+#  redPeaRL green first on NVIDIA RTX 50xx, then PeakMiner for RTX 20xx-50xx,
+#  falling back to SRB > Bz > krig):
+#    0. redPeaRL green (pearlhash on NVIDIA RTX 50xx only, 1% devfee)
 #    1. PeakMiner      (pearlhash on NVIDIA RTX 20xx-50xx, 2% devfee)
 #    2. SRBMiner-MULTI (pearlhash on NVIDIA, 2% devfee)
 #    3. BzMiner        (pearl on NVIDIA, 2% devfee)
@@ -53,7 +55,7 @@
 #    Environment Variables:
 #      WALLET = <your Pearl address, prl1p...>   (REQUIRED)
 #      POOL   = <pool host:port>                 (see options below)
-#      MINERS = optional; default "peak srb bz krig"
+#      MINERS = optional; default "green peak srb bz krig"
 #      WORKER = optional; Salad's machine id is used automatically if unset
 #
 #  ---- POOL options ---------------------------------------------------------
@@ -125,6 +127,23 @@ RUN sed -i 's|http://|https://|g' /etc/apt/sources.list.d/*.sources /etc/apt/sou
 # directory contains it to /opt/<name>. That way a version bump can't break
 # the build because the archive layout changed.
 
+# --- redPeaRL GeForce edition (green) ----------------------------------------
+# 8.0.1-green: NVIDIA GeForce RTX 50 series only (compute capability 12.0),
+# 1 % devfee, NVIDIA driver 570 or newer. The tarball holds the binary plus
+# lib/libcudart.so.12, which the binary loads from the lib/ folder next to it,
+# so the whole directory is kept as /opt/green. Needs glibc 2.38 or newer
+# (the Ubuntu 24.04 base has 2.39). SHA-256 = GitHub's release asset digest.
+ARG GREEN_VERSION=8.0.1-green
+ARG GREEN_SHA256=f537c11bb80ff69186d3273841b6b40cf89aee21ece7a450c528666850ea94fe
+RUN wget -qO /tmp/green.tgz \
+      https://github.com/redPeaRL-miner/redpearl-miner-releases-nvidia/releases/download/v${GREEN_VERSION}/redpearl-miner-${GREEN_VERSION}-linux-x64.tar.gz \
+ && echo "${GREEN_SHA256}  /tmp/green.tgz" | sha256sum -c - \
+ && mkdir -p /tmp/green && tar xzf /tmp/green.tgz -C /tmp/green \
+ && bin="$(find /tmp/green -type f -name redpearl-miner | head -1)" \
+ && [ -n "$bin" ] && mv "$(dirname "$bin")" /opt/green \
+ && chmod +x /opt/green/redpearl-miner && rm -rf /tmp/green /tmp/green.tgz \
+ && ls -la /opt/green /opt/green/lib
+
 # --- 0. PeakMiner -----------------------------------------------------------
 # 2.22.3 (3 Dec): NVIDIA RTX 20xx/30xx/40xx/50xx (pearlhash, 2% devfee).
 # Standalone Linux x86_64 binary with CUDA 12 runtime bundled; SHA-256 is
@@ -187,12 +206,13 @@ RUN wget -qO /tmp/bz.tgz \
 # nodes. The entrypoint reports "not installed" if MINERS names it.)
 
 # Runtime defaults - override these in the SaladCloud env vars.
-# PeakMiner is first priority on NVIDIA RTX 30xx-50xx; the entrypoint still
-# falls through to the next miner if the first can't get a share on a node.
+# redPeaRL green is first priority on NVIDIA RTX 50xx and is skipped on every
+# other card; PeakMiner is next. The entrypoint still falls through to the
+# next miner if the first can't get a share on a node.
 ENV POOL=stratum+ssl://prl.kryptex.network:8048 \
     WALLET=REPLACE_WITH_YOUR_WALLET \
     WORKER=salad01 \
-    MINERS="peak srb bz krig" \
+    MINERS="green peak srb bz krig" \
     NO_SHARE_TIMEOUT=600
 
 # Tells common.sh which GPU readiness check and miner flags to use.

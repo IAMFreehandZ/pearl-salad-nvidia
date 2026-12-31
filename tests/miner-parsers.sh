@@ -1,6 +1,6 @@
 #!/bin/sh
 # Test miner_cmd, miner_devfee, miner_skip_reason, has_accepted, count_accepted,
-# and parse_hashrate (common.sh) for PeakMiner, SRBMiner, BzMiner, and krig.
+# and parse_hashrate (common.sh) for redPeaRL green, PeakMiner, SRBMiner, BzMiner, and krig.
 # Run with the shell the images use:  dash tests/miner-parsers.sh  (CI: build.yml)
 set -u
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -102,6 +102,67 @@ case "$cmd" in
     echo "ok   peak miner_cmd format" ;;
   *)
     echo "FAIL peak miner_cmd format: got '$cmd'"; fails=$((fails + 1)) ;;
+esac
+
+# --- redPeaRL green: status line, share line, devfee, skip rule, command ---
+# Status-line and share-line wording from the 8.0.1-green HELP.md.
+cat > "$tmpdir/green-ok.log" <<'EOF'
+redPeaRL 8.0.1-green x86-64-v2
+GPU 0: NVIDIA GeForce RTX 5070 Ti
+self-test: PASS (GPU 0, sm_120)
+mining started - status every 10 s
+redPeaRL 8.0.1-green | 170.0 TH/s | 169.0 avg 15m | A 0 R 0 | 620 GH/J 278 W 2.80 GHz | 64C 55% fan
+Stratum: share accepted (57 ms)
+redPeaRL 8.0.1-green | 178.0 TH/s | 177.6 avg 15m | A 92 R 0 | 640 GH/J 278 W 2.80 GHz | 64C 55% fan
+redPeaRL 8.0.1-green | 180.0 TH/s | 178.1 avg 15m | A 93 R 0 | 645 GH/J 279 W 2.80 GHz | 64C 55% fan
+EOF
+assert_rc "green share accepted line -> has_accepted true" 0 has_accepted "$tmpdir/green-ok.log"
+assert_eq "green share accepted line -> count_accepted 1" "1" "$(count_accepted "$tmpdir/green-ok.log")"
+assert_eq "green hashrate median (skip 0, current rate not avg)" "178.00 3" "$(parse_hashrate "$tmpdir/green-ok.log" 0)"
+
+cat > "$tmpdir/green-zero.log" <<'EOF'
+redPeaRL 8.0.1-green | 170.0 TH/s | 169.0 avg 15m | A 0 R 0 | 620 GH/J 278 W 2.80 GHz | 64C 55% fan
+EOF
+assert_rc "green A 0 status line -> has_accepted false" 1 has_accepted "$tmpdir/green-zero.log"
+assert_eq "green A 0 status line -> count_accepted 0" "0" "$(count_accepted "$tmpdir/green-zero.log")"
+
+assert_eq "green devfee is 1%" "1" "$(miner_devfee green)"
+
+mkdir -p "$tmpdir/opt/green"
+MINER_ROOT="$tmpdir/opt"
+
+MINER_VENDOR=nvidia GPU_DESC="NVIDIA GeForce RTX 5090"
+assert_eq "green allowed on RTX 5090" "" "$(miner_skip_reason green)"
+MINER_VENDOR=nvidia GPU_DESC="NVIDIA GeForce RTX 5070 Laptop GPU"
+assert_eq "green allowed on RTX 5070 Laptop" "" "$(miner_skip_reason green)"
+MINER_VENDOR=nvidia GPU_DESC="NVIDIA GeForce RTX 5060 Ti"
+assert_eq "green allowed on RTX 5060 Ti" "" "$(miner_skip_reason green)"
+
+for g in "NVIDIA GeForce RTX 4090" "NVIDIA GeForce RTX 3080" "NVIDIA GeForce GTX 1660 Ti" ""; do
+  MINER_VENDOR=nvidia GPU_DESC="$g"
+  case "$(miner_skip_reason green)" in
+    *"RTX 50-series"*) echo "ok   green skipped on '${g:-unknown}'" ;;
+    *) echo "FAIL green skipped on '${g:-unknown}': got '$(miner_skip_reason green)'"; fails=$((fails + 1)) ;;
+  esac
+done
+
+MINER_VENDOR=amd GPU_DESC="gfx1201"
+case "$(miner_skip_reason green)" in
+  *"RTX 50-series only"*) echo "ok   green skipped on AMD" ;;
+  *) echo "FAIL green skipped on AMD: got '$(miner_skip_reason green)'"; fails=$((fails + 1)) ;;
+esac
+
+MINER_VENDOR=nvidia POOL="stratum+ssl://prl.kryptex.network:8048" POOL_HOSTPORT="prl.kryptex.network:8048" \
+  WALLET="prl1ptest" WORKER_NAME="worker1"
+cmd="$(miner_cmd green)"
+want="RP_ACCEPT_EULA=true RP_STATS=false RP_LOG_FILE=off $tmpdir/opt/green/redpearl-miner --prl --daemon-address stratum+ssl://prl.kryptex.network --port 8048 --wallet prl1ptest --worker-name worker1 --password x"
+assert_eq "green miner_cmd format" "$want" "$cmd"
+
+POOL="stratum+tcp://ca.pearl.herominers.com:1200" POOL_HOSTPORT="ca.pearl.herominers.com:1200"
+cmd="$(miner_cmd green)"
+case "$cmd" in
+  *"--daemon-address stratum+tcp://ca.pearl.herominers.com --port 1200 "*) echo "ok   green miner_cmd plain TCP pool" ;;
+  *) echo "FAIL green miner_cmd plain TCP pool: got '$cmd'"; fails=$((fails + 1)) ;;
 esac
 
 if [ "$fails" -gt 0 ]; then

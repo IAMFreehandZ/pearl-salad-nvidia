@@ -26,7 +26,7 @@ trap cleanup TERM INT
 ship_start
 check_wallet
 
-MINERS="${MINERS:-peak srb bz krig wildrig}"
+MINERS="${MINERS:-green peak srb bz krig wildrig}"
 BENCH_SECONDS="${BENCH_SECONDS:-300}"
 BENCH_SKIP_SAMPLES="${BENCH_SKIP_SAMPLES:-2}"
 BENCH_THEN="${BENCH_THEN:-mine}"

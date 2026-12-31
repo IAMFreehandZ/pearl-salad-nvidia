@@ -878,6 +878,7 @@ pool_check_or_reallocate() {
 #   srb     --algorithm pearlhash
 #   bz      -a pearl
 #   wildrig --algo pearlhash
+#   green   --prl               (redPeaRL GeForce edition)
 miner_cmd() {
   if [ "$MINER_VENDOR" = nvidia ]; then
     krig_backend="--no-rocm"; wildrig_platform="nvidia"
@@ -885,6 +886,23 @@ miner_cmd() {
     krig_backend="--no-cuda"; wildrig_platform="amd"
   fi
   case "$1" in
+    green)
+      # redPeaRL reads redpearl.toml next to the binary; flags override it and
+      # RP_* environment variables sit in between. It takes a URL pool as
+      # --daemon-address plus --port, so split the port off POOL. It does not
+      # mine until the EULA is accepted: RP_ACCEPT_EULA=true does that without
+      # a terminal. RP_STATS=false turns off its usage-stats reports, and
+      # RP_LOG_FILE=off stops it writing miner.log next to the binary (stdout
+      # is what the entrypoint reads).
+      green_url="$POOL"; green_port=""
+      case "$POOL_HOSTPORT" in
+        *:*) green_port="${POOL_HOSTPORT##*:}"; green_url="${POOL%:*}" ;;
+      esac
+      echo RP_ACCEPT_EULA=true RP_STATS=false RP_LOG_FILE=off \
+        "$MINER_ROOT/green/redpearl-miner" --prl --daemon-address "$green_url" ${green_port:+--port "$green_port"} \
+        --wallet "$WALLET" --worker-name "$WORKER_NAME" --password x \
+        ${GREEN_EXTRA_ARGS:-}
+      ;;
     peak)
       # PeakMiner auto-detects TLS/SSL from POOL (or honours stratum+ssl://).
       # -u is sent verbatim, so WALLET.WORKER works across Kryptex and HeroMiners.
@@ -927,6 +945,7 @@ miner_cmd() {
 # hashrate has to be scaled by (100 - devfee) to compare what actually pays.
 miner_devfee() {
   case "$1" in
+    green)   echo 1 ;;   # redPeaRL GeForce edition (green)
     peak)    echo 2 ;;   # PeakMiner pearlhash
     krig)    echo 0 ;;   # Kryptex's own miner
     srb)     echo 2 ;;   # SRBMiner-MULTI pearlhash
@@ -942,6 +961,16 @@ miner_skip_reason() {
     echo "not installed in this image"
   elif [ "$1" = krig ] && [ "${KRIG_OK:-0}" = 0 ]; then
     echo "only works with Kryptex pools (POOL=$POOL)"
+  elif [ "$1" = green ] && [ "$MINER_VENDOR" != nvidia ]; then
+    echo "redPeaRL green is NVIDIA RTX 50-series only"
+  elif [ "$1" = green ]; then
+    # RTX 50-series (compute capability 12.0) only, by the nvidia-smi name
+    # gpu_check stored in GPU_DESC ("NVIDIA GeForce RTX 5080", "... RTX 5070
+    # Laptop GPU"). No GPU identified -> skip too, so the next miner starts.
+    case "${GPU_DESC:-}" in
+      *"RTX 50"*) ;;
+      *) echo "redPeaRL green requires an RTX 50-series GPU (found ${GPU_DESC:-unknown})" ;;
+    esac
   elif [ "$1" = peak ] && [ "$MINER_VENDOR" != nvidia ]; then
     echo "PeakMiner pearlhash is NVIDIA-only"
   elif [ "$1" = peak ]; then
@@ -968,6 +997,7 @@ miner_skip_reason() {
 #   BzMiner  "... shares=3"                            -> counts
 #   PeakMiner "Total  65.3 TH/s  0 / 0  ..."           -> must not count
 #   PeakMiner "Total  65.3 TH/s  98 / 0  ..."          -> counts
+#   redPeaRL  "Stratum: share accepted (57 ms)"        -> counts
 has_accepted() {
   grep -iE 'accept|shares=|total[[:space:]].*[kmgtp]?h/s' "$1" 2>/dev/null \
     | grep -viE 'no accepted|not accepted|accepting|accepted connection' \
@@ -1009,6 +1039,8 @@ count_accepted() {
 
 # Reported hashrate in TH/s: prints "<median> <samples>". Each miner prints
 # its rate differently, so this is deliberately loose. Formats seen on Salad:
+#   green    "redPeaRL 8.0.1-green | 178.0 TH/s | 177.6 avg 15m | A 92 R 0 | ..."
+#            (the first rate on the line is the current one; "avg" has no unit)
 #   peak     "Total       65.3 TH/s   98 / 0   eff 100.0%   42W   1554 GH/W"
 #            plus per-GPU rows (Total wins so GPUs are not double-counted)
 #   krig     "Total: 51.87 TH/s shares: 0 accepted ..."   and a per-GPU line
