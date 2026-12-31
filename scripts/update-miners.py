@@ -31,8 +31,12 @@ MINERS = [
         "asset": lambda v: f"redpearl-miner-{v}-linux-x64.tar.gz",
         # Only the GeForce-edition "-green" releases of that repo.
         "tag_suffix": "-green",
-        # The version goes into a download URL in the Dockerfile RUN line.
-        "version_re": r"^[0-9][0-9A-Za-z._-]*$",
+    },
+    {
+        "key": "REDPEARL",
+        "name": "redPeaRL Radeon",
+        "repo": "redPeaRL-miner/redpearl-miner-releases",
+        "asset": lambda v: f"redpearl-miner-{v}-linux-x64.tar.gz",
     },
     {
         "key": "PEAK",
@@ -177,12 +181,6 @@ def main() -> int:
 
         tag = rel.get("tag_name", "")
         latest_ver = tag.lstrip("v")
-        if miner.get("version_re") and not re.fullmatch(miner["version_re"], latest_ver):
-            print(
-                f"ERROR: {miner['name']} version {latest_ver!r} (tag {tag!r}) is not a valid version string; not updating",
-                file=sys.stderr,
-            )
-            return 1
         asset_name = miner["asset"](latest_ver)
         asset = next((a for a in rel.get("assets", []) if a.get("name") == asset_name), None)
         if not asset:

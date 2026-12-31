@@ -19,15 +19,18 @@ trap cleanup TERM INT
 ship_start
 check_wallet
 
-MINERS="${MINERS:-green peak srb bz krig wildrig}"
+# MINERS (user override) or the per-vendor default is chosen by select_miners
+# after the GPU vendor is known.
 # Pearl shares are STARK proofs; on a weak card at a not-yet-adjusted pool
 # difficulty the first one can take several minutes, so give it 10.
 NO_SHARE_TIMEOUT="${NO_SHARE_TIMEOUT:-600}"
 LOG=/tmp/miner.log
 
+detect_vendor
 echo "=== pearl-salad ($MINER_VENDOR) image version: ${IMAGE_VERSION:-unknown} ==="
 gpu_check
 gpu_class_check
+select_miners
 echo "=== miner order: $MINERS ==="
 resolve_pool
 pool_check_or_reallocate

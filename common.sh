@@ -9,7 +9,74 @@
 #
 # Do NOT export LD_LIBRARY_PATH or PYTHONPATH anywhere - Salad injects them.
 
-MINER_VENDOR="${MINER_VENDOR:-amd}"
+# MINER_VENDOR is set by detect_vendor at start (entrypoint.sh / bench.sh):
+# GPU_VENDOR=nvidia|amd if given, else what the container can see. The
+# Dockerfile leaves it unset; a value already in the environment is only the
+# fallback when detection finds no GPU at all.
+MINER_VENDOR="${MINER_VENDOR:-}"
+
+# Sets MINER_VENDOR to nvidia or amd and logs why.
+#   GPU_VENDOR   nvidia | amd: use this vendor, no detection
+# NVIDIA: nvidia-smi lists a card (the NVIDIA container toolkit injects it).
+# AMD: /dev/kfd plus a /dev/dri render node, rocminfo or rocm-smi lists a gfx
+# target, Salad's AMD runtime markers (HSA_ENABLE_DXG_DETECTION or
+# /opt/rocm-host/lib/librocdxg*), or a PCI device with vendor 0x1002 in sysfs.
+# If both are seen, NVIDIA wins and the log says so. If neither is seen, an
+# inherited MINER_VENDOR is kept, else nvidia, and gpu_check's own checks decide.
+detect_vendor() {
+  case "${GPU_VENDOR:-}" in
+    nvidia|amd)
+      MINER_VENDOR="$GPU_VENDOR"
+      echo "=== GPU vendor: $MINER_VENDOR (GPU_VENDOR=$GPU_VENDOR) ==="
+      return 0 ;;
+    '') ;;
+    *) echo "=== GPU_VENDOR='$GPU_VENDOR' is not nvidia or amd - ignoring it and detecting ===" ;;
+  esac
+  _nv=0; _nv_why=""
+  if command -v nvidia-smi >/dev/null 2>&1 || [ -x /usr/lib/wsl/lib/nvidia-smi ]; then
+    _smi="$(command -v nvidia-smi 2>/dev/null || echo /usr/lib/wsl/lib/nvidia-smi)"
+    if run_probe "$_smi" --query-gpu=name --format=csv,noheader && printf "%s\n" "$PROBE_OUT" | grep -qi 'nvidia\|geforce\|rtx\|gtx'; then
+      _nv=1; _nv_why="nvidia-smi lists $(printf "%s\n" "$PROBE_OUT" | head -1)"
+    fi
+  fi
+  _amd=0; _amd_why=""
+  if [ -e /dev/kfd ] && ls /dev/dri/renderD* >/dev/null 2>&1; then
+    _amd=1; _amd_why="/dev/kfd and /dev/dri render node present"
+  fi
+  if [ "$_amd" = 0 ]; then
+    for _t in rocminfo rocm-smi; do
+      _p="$(command -v "$_t" 2>/dev/null || true)"
+      [ -z "$_p" ] && [ -x "/opt/rocm/bin/$_t" ] && _p="/opt/rocm/bin/$_t"
+      [ -n "$_p" ] || continue
+      if [ "$_t" = rocminfo ]; then run_probe "$_p"; else run_probe "$_p" --showproductname; fi
+      if printf "%s\n" "$PROBE_OUT" | grep -qi 'gfx[0-9a-f]\{3\}'; then
+        _amd=1; _amd_why="$_t lists $(printf "%s\n" "$PROBE_OUT" | grep -oi 'gfx[0-9a-f]*' | head -1)"
+        break
+      fi
+    done
+  fi
+  if [ "$_amd" = 0 ] && { [ -n "${HSA_ENABLE_DXG_DETECTION:-}" ] || ls /opt/rocm-host/lib/librocdxg* >/dev/null 2>&1; }; then
+    _amd=1; _amd_why="Salad AMD runtime markers present (HSA_ENABLE_DXG_DETECTION / librocdxg)"
+  fi
+  if [ "$_amd" = 0 ]; then
+    for _v in /sys/bus/pci/devices/*/vendor; do
+      [ -r "$_v" ] || continue
+      if [ "$(cat "$_v")" = 0x1002 ]; then _amd=1; _amd_why="PCI device with vendor 0x1002 in sysfs"; break; fi
+    done
+  fi
+  if [ "$_nv" = 1 ]; then
+    MINER_VENDOR=nvidia
+    if [ "$_amd" = 1 ]; then _both="; AMD also seen: $_amd_why"; else _both=""; fi
+    echo "=== GPU vendor: nvidia ($_nv_why)$_both ==="
+  elif [ "$_amd" = 1 ]; then
+    MINER_VENDOR=amd
+    echo "=== GPU vendor: amd ($_amd_why) ==="
+  else
+    MINER_VENDOR="${MINER_VENDOR:-nvidia}"
+    echo "=== GPU vendor: no NVIDIA or AMD GPU detected - assuming $MINER_VENDOR; the GPU readiness check decides what to do ==="
+  fi
+}
+
 # Where the miners live. Only overridden by local tests with fake miners.
 MINER_ROOT="${MINER_ROOT:-/opt}"
 
@@ -606,6 +673,13 @@ gpu_check() {
       run_probe nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader
       _rc=$?
       echo "$PROBE_OUT"
+      # Compute capability of the first card, for the redPeaRL green skip rule.
+      # Older drivers do not know the compute_cap field and print an error.
+      GPU_CC=""
+      if [ "$_rc" -eq 0 ]; then
+        GPU_CC="$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -1 | tr -d '[:space:]')"
+        case "$GPU_CC" in [0-9]*.[0-9]*) echo "=== GPU compute capability: $GPU_CC ===" ;; *) GPU_CC="" ;; esac
+      fi
       if [ "$_rc" -eq 124 ]; then
         gpu_probe_hung nvidia-smi
       elif [ "$_rc" -eq 0 ]; then
@@ -869,6 +943,34 @@ pool_check_or_reallocate() {
 }
 
 # ---------------------------------------------------------------------------
+# Miner order for the detected vendor.
+#   MINERS          user override: kept, minus miners that cannot run on this vendor
+#   MINERS_NVIDIA   default order on NVIDIA (default: green peak srb bz krig)
+#   MINERS_AMD      default order on AMD (default: redpearl srb krig)
+# ---------------------------------------------------------------------------
+miner_vendor_ok() {
+  case "$1:$MINER_VENDOR" in
+    green:amd|peak:amd|redpearl:nvidia) return 1 ;;
+  esac
+  return 0
+}
+
+select_miners() {
+  if [ -n "${MINERS:-}" ]; then
+    _keep=""; _drop=""
+    for _m in $MINERS; do
+      if miner_vendor_ok "$_m"; then _keep="${_keep:+$_keep }$_m"; else _drop="${_drop:+$_drop }$_m"; fi
+    done
+    MINERS="$_keep"
+    [ -n "$_drop" ] && echo "=== MINERS: dropped $_drop (not for $MINER_VENDOR) ==="
+  elif [ "$MINER_VENDOR" = amd ]; then
+    MINERS="${MINERS_AMD:-redpearl srb krig}"
+  else
+    MINERS="${MINERS_NVIDIA:-green peak srb bz krig}"
+  fi
+}
+
+# ---------------------------------------------------------------------------
 # Miners
 # ---------------------------------------------------------------------------
 # Print the miner command for a given name. Every miner spells the algorithm
@@ -879,6 +981,7 @@ pool_check_or_reallocate() {
 #   bz      -a pearl
 #   wildrig --algo pearlhash
 #   green   --prl               (redPeaRL GeForce edition)
+#   redpearl --prl --no-cpu --gpu-no-tune   (redPeaRL Radeon edition)
 miner_cmd() {
   if [ "$MINER_VENDOR" = nvidia ]; then
     krig_backend="--no-rocm"; wildrig_platform="nvidia"
@@ -886,22 +989,26 @@ miner_cmd() {
     krig_backend="--no-cuda"; wildrig_platform="amd"
   fi
   case "$1" in
-    green)
-      # redPeaRL reads redpearl.toml next to the binary; flags override it and
-      # RP_* environment variables sit in between. It takes a URL pool as
-      # --daemon-address plus --port, so split the port off POOL. It does not
-      # mine until the EULA is accepted: RP_ACCEPT_EULA=true does that without
-      # a terminal. RP_STATS=false turns off its usage-stats reports, and
-      # RP_LOG_FILE=off stops it writing miner.log next to the binary (stdout
-      # is what the entrypoint reads).
-      green_url="$POOL"; green_port=""
+    redpearl|green)
+      # redPeaRL (Radeon edition: redpearl, GeForce edition: green) reads
+      # redpearl.toml next to the binary; flags override it and RP_* environment
+      # variables sit in between. It takes a URL pool as --daemon-address plus
+      # --port, so split the port off POOL. It does not mine until the EULA is
+      # accepted: RP_ACCEPT_EULA=true does that without a terminal.
+      # RP_STATS=false turns off its usage-stats reports, and RP_LOG_FILE=off
+      # stops it writing miner.log next to the binary (stdout is what the
+      # entrypoint reads). The Radeon edition's own launcher also passes
+      # --no-cpu and --gpu-no-tune.
+      rp_url="$POOL"; rp_port=""
       case "$POOL_HOSTPORT" in
-        *:*) green_port="${POOL_HOSTPORT##*:}"; green_url="${POOL%:*}" ;;
+        *:*) rp_port="${POOL_HOSTPORT##*:}"; rp_url="${POOL%:*}" ;;
       esac
+      if [ "$1" = redpearl ]; then rp_extra="--no-cpu --gpu-no-tune"; rp_args="${REDPEARL_EXTRA_ARGS:-}"
+      else rp_extra=""; rp_args="${GREEN_EXTRA_ARGS:-}"; fi
       echo RP_ACCEPT_EULA=true RP_STATS=false RP_LOG_FILE=off \
-        "$MINER_ROOT/green/redpearl-miner" --prl --daemon-address "$green_url" ${green_port:+--port "$green_port"} \
+        "$MINER_ROOT/$1/redpearl-miner" --prl ${rp_extra:+$rp_extra} --daemon-address "$rp_url" ${rp_port:+--port "$rp_port"} \
         --wallet "$WALLET" --worker-name "$WORKER_NAME" --password x \
-        ${GREEN_EXTRA_ARGS:-}
+        $rp_args
       ;;
     peak)
       # PeakMiner auto-detects TLS/SSL from POOL (or honours stratum+ssl://).
@@ -946,6 +1053,7 @@ miner_cmd() {
 miner_devfee() {
   case "$1" in
     green)   echo 1 ;;   # redPeaRL GeForce edition (green)
+    redpearl) echo 1 ;;  # redPeaRL Radeon edition
     peak)    echo 2 ;;   # PeakMiner pearlhash
     krig)    echo 0 ;;   # Kryptex's own miner
     srb)     echo 2 ;;   # SRBMiner-MULTI pearlhash
@@ -961,16 +1069,32 @@ miner_skip_reason() {
     echo "not installed in this image"
   elif [ "$1" = krig ] && [ "${KRIG_OK:-0}" = 0 ]; then
     echo "only works with Kryptex pools (POOL=$POOL)"
+  elif [ "$1" = redpearl ] && [ "$MINER_VENDOR" != amd ]; then
+    echo "redPeaRL Radeon edition is AMD RX 9070 XT / RX 9060 XT only"
+  elif [ "$1" = redpearl ]; then
+    # gfx1201 (RX 9070 XT) / gfx1200 (RX 9060 XT) only, from rocminfo / clinfo.
+    case "${GPU_DESC:-}" in
+      gfx1200|gfx1201) ;;
+      *) echo "redPeaRL Radeon edition requires an RX 9070 XT / RX 9060 XT (found ${GPU_DESC:-unknown})" ;;
+    esac
   elif [ "$1" = green ] && [ "$MINER_VENDOR" != nvidia ]; then
     echo "redPeaRL green is NVIDIA RTX 50-series only"
   elif [ "$1" = green ]; then
-    # RTX 50-series (compute capability 12.0) only, by the nvidia-smi name
-    # gpu_check stored in GPU_DESC ("NVIDIA GeForce RTX 5080", "... RTX 5070
-    # Laptop GPU"). No GPU identified -> skip too, so the next miner starts.
-    case "${GPU_DESC:-}" in
-      *"RTX 50"*) ;;
-      *) echo "redPeaRL green requires an RTX 50-series GPU (found ${GPU_DESC:-unknown})" ;;
-    esac
+    # GeForce RTX 50-series (compute capability 12.0) only. Prefer the compute
+    # capability nvidia-smi reports (GPU_CC, set by gpu_check); otherwise the
+    # card name, which must be a GeForce RTX 50xx ("RTX 5000 Ada" is not one).
+    # No GPU identified -> skip too, so the next miner starts.
+    if [ -n "${GPU_CC:-}" ]; then
+      case "$GPU_CC" in
+        12.0*) ;;
+        *) echo "redPeaRL green requires an RTX 50-series GPU, compute capability 12.0 (found ${GPU_DESC:-unknown}, cc $GPU_CC)" ;;
+      esac
+    else
+      case "${GPU_DESC:-}" in
+        *"GeForce RTX 50"[0-9][0-9]*) ;;
+        *) echo "redPeaRL green requires an RTX 50-series GPU (found ${GPU_DESC:-unknown})" ;;
+      esac
+    fi
   elif [ "$1" = peak ] && [ "$MINER_VENDOR" != nvidia ]; then
     echo "PeakMiner pearlhash is NVIDIA-only"
   elif [ "$1" = peak ]; then

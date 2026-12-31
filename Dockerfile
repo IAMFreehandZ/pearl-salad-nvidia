@@ -1,5 +1,5 @@
 # ============================================================================
-#  Pearl (PRL, pearlhash) GPU miner for SaladCloud  (NVIDIA GPU classes)
+#  Pearl (PRL, pearlhash) GPU miner for SaladCloud  (NVIDIA and AMD RDNA4 GPU classes)
 #
 #  Sibling of pearl-salad (the AMD / ROCm image). Same share-probing
 #  entrypoint, CUDA base instead of ROCm. Pearl is a proof-of-useful-work
@@ -144,6 +144,22 @@ RUN wget -qO /tmp/green.tgz \
  && chmod +x /opt/green/redpearl-miner && rm -rf /tmp/green /tmp/green.tgz \
  && ls -la /opt/green /opt/green/lib
 
+# --- redPeaRL Radeon edition (redpearl) ---------------------------------------
+# 0.7.0-beta.8.8: AMD Radeon RX 9070 XT / RX 9060 XT only (RDNA4, gfx1201 /
+# gfx1200), 1 % devfee. Needs the ROCm HIP runtime 6.4 or newer (installed
+# below) and glibc 2.38 or newer. The tarball holds the binary plus lib/, kept
+# together as /opt/redpearl. SHA-256 = GitHub's release asset digest.
+ARG REDPEARL_VERSION=0.7.0-beta.8.8
+ARG REDPEARL_SHA256=3f987e42394e916fe12dcf4bbb14a23fa42621efaf9bacb64c7433037732cb5a
+RUN wget -qO /tmp/redpearl.tgz \
+      https://github.com/redPeaRL-miner/redpearl-miner-releases/releases/download/v${REDPEARL_VERSION}/redpearl-miner-${REDPEARL_VERSION}-linux-x64.tar.gz \
+ && echo "${REDPEARL_SHA256}  /tmp/redpearl.tgz" | sha256sum -c - \
+ && mkdir -p /tmp/redpearl && tar xzf /tmp/redpearl.tgz -C /tmp/redpearl \
+ && bin="$(find /tmp/redpearl -type f -name redpearl-miner | head -1)" \
+ && [ -n "$bin" ] && mv "$(dirname "$bin")" /opt/redpearl \
+ && chmod +x /opt/redpearl/redpearl-miner && rm -rf /tmp/redpearl /tmp/redpearl.tgz \
+ && ls -la /opt/redpearl /opt/redpearl/lib
+
 # --- 0. PeakMiner -----------------------------------------------------------
 # 2.22.3 (3 Dec): NVIDIA RTX 20xx/30xx/40xx/50xx (pearlhash, 2% devfee).
 # Standalone Linux x86_64 binary with CUDA 12 runtime bundled; SHA-256 is
@@ -205,6 +221,26 @@ RUN wget -qO /tmp/bz.tgz \
 # (No WildRig stage: OpenCL-only, and there is no OpenCL on Salad's NVIDIA
 # nodes. The entrypoint reports "not installed" if MINERS names it.)
 
+# --- ROCm HIP runtime for AMD nodes ------------------------------------------
+# redPeaRL Radeon edition loads libamdhip64 from /opt/rocm/lib (its RUNPATH);
+# krig and SRBMiner use the ROCm/HIP runtime on AMD too. Only the runtime
+# libraries are installed, from AMD's ROCm apt repo for Ubuntu 24.04 (noble):
+# hip-runtime-amd (libamdhip64, libhiprtc), hsa-rocr, rocprofiler-register,
+# comgr (libhiprtc compiles kernels at run time through it), rocminfo (GPU
+# detection) and rocm-core. --no-install-recommends skips recommended packages.
+# The libraries find each other through their own RUNPATH ($ORIGIN). The packages
+# install into /opt/rocm-<version>, so /opt/rocm is linked to it.
+ARG ROCM_APT=https://repo.radeon.com/rocm/apt/latest
+RUN apt-get update && apt-get install -y --no-install-recommends gnupg \
+ && wget -qO- https://repo.radeon.com/rocm/rocm.gpg.key | gpg --dearmor -o /usr/share/keyrings/rocm.gpg \
+ && echo "deb [signed-by=/usr/share/keyrings/rocm.gpg] ${ROCM_APT} noble main" > /etc/apt/sources.list.d/rocm.list \
+ && apt-get update && apt-get install -y --no-install-recommends \
+      hip-runtime-amd hsa-rocr rocprofiler-register comgr rocminfo rocm-core libdrm-amdgpu1 libelf1 libnuma1 \
+ && rm -rf /var/lib/apt/lists/* \
+ && ln -sfn "$(ls -d /opt/rocm-[0-9]* | head -1)" /opt/rocm \
+ && ls -la /opt/rocm /opt/rocm/lib
+ENV PATH="/opt/rocm/bin:${PATH}"
+
 # Runtime defaults - override these in the SaladCloud env vars.
 # redPeaRL green is first priority on NVIDIA RTX 50xx and is skipped on every
 # other card; PeakMiner is next. The entrypoint still falls through to the
@@ -212,11 +248,13 @@ RUN wget -qO /tmp/bz.tgz \
 ENV POOL=stratum+ssl://prl.kryptex.network:8048 \
     WALLET=REPLACE_WITH_YOUR_WALLET \
     WORKER=salad01 \
-    MINERS="green peak srb bz krig" \
     NO_SHARE_TIMEOUT=600
 
-# Tells common.sh which GPU readiness check and miner flags to use.
-ENV MINER_VENDOR=nvidia
+# MINERS is deliberately not set: at start the entrypoint detects the GPU
+# vendor and uses MINERS_NVIDIA (default "green peak srb bz krig") or
+# MINERS_AMD (default "redpearl srb krig"). A MINERS set by the user wins,
+# minus miners that cannot run on the detected vendor. GPU_VENDOR=nvidia|amd
+# skips detection.
 
 COPY common.sh entrypoint.sh bench.sh /
 RUN chmod +x /entrypoint.sh /bench.sh

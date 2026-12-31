@@ -50,6 +50,8 @@ jobs:
         run: dash tests/gpu-class-check.sh
       - name: Miner log parsers (PeakMiner / SRB / Bz / krig)
         run: dash tests/miner-parsers.sh
+      - name: GPU vendor detection and miner order
+        run: dash tests/vendor-detect.sh
 
   build:
     needs: test
