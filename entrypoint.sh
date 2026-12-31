@@ -62,6 +62,7 @@ run_miner() {
     if [ "$confirmed" -eq 0 ] && has_accepted "$LOG"; then
       confirmed=1
       echo "=== [$name] ACCEPTED SHARE - this miner works on this node ==="
+      share_stall_reset
     fi
     if [ "$alive" -eq 0 ]; then
       wait "$pipeline_pid" 2>/dev/null
@@ -76,6 +77,11 @@ run_miner() {
     if [ "$confirmed" -eq 1 ]; then
       # Hashrate floor (common.sh) reads this pass's miner lines first.
       hashrate_floor_tick "$name" "$pipeline_pid" "$LOG"
+      if ! share_stall_tick "$LOG"; then
+        echo "=== [$name] stopped getting accepted shares - killing and trying next miner ==="
+        kill_miner "$name" "$pipeline_pid"
+        return 1
+      fi
       # Miner output keeps flowing to Salad's log via tee's stdout; the file
       # copy is only needed for the share check, so keep it from growing
       # (a few MB/day otherwise, for nothing).

@@ -52,6 +52,8 @@ jobs:
         run: dash tests/miner-parsers.sh
       - name: GPU vendor detection and miner order
         run: dash tests/vendor-detect.sh
+      - name: Share stall tests
+        run: dash tests/share-stall.sh
 
   build:
     needs: test

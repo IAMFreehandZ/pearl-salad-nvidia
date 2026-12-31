@@ -1140,7 +1140,7 @@ has_accepted() {
 # Best-effort accepted-share COUNT, same rules as has_accepted: the highest
 # running counter seen ("N accepted" / "Accepted: N" / PeakMiner "Total ... N / M"),
 # or the number of per-share lines, whichever is larger.
-count_accepted() {
+accepted_counts() {
   grep -iE 'accept|shares=|total[[:space:]].*[kmgtp]?h/s' "$1" 2>/dev/null \
     | grep -viE 'no accepted|not accepted|accepting|accepted connection' \
     | awk '
@@ -1158,7 +1158,40 @@ count_accepted() {
         sub(/^.*h\/s[ \t]+/, "", l); n = l + 0
         if (n > maxc) maxc = n; next }
       l ~ /shares? accepted|accepted shares?|accepted \(|accepted \[|accepted!/ { cnt++ }
-      END { print (cnt > maxc ? cnt : maxc) + 0 }'
+      END { print cnt + 0, maxc + 0 }'
+}
+count_accepted() {
+  accepted_counts "$1" | awk '{ print ($1 > $2 ? $1 : $2) + 0 }'
+}
+
+# ---------------------------------------------------------------------------
+# Share stall check: once a miner is confirmed, it must keep getting accepted
+# shares. If no new accepted share is seen for SHARE_STALL_TIMEOUT seconds the
+# miner is killed and the next one is tried, like NO_SHARE_TIMEOUT before the
+# first share.
+#   SHARE_STALL_TIMEOUT   seconds without a new accepted share (1800, 0 disables)
+# Usage, from the miner loop once the miner is confirmed, BEFORE the miner log
+# is truncated: share_stall_tick MINER_LOG  (returns 1 when stalled)
+# share_stall_reset when a miner is confirmed.
+# ---------------------------------------------------------------------------
+SS_LAST=0; SS_MAX=0
+share_stall_reset() { SS_LAST="$(date +%s)"; SS_MAX=0; }
+share_stall_tick() {
+  t="${SHARE_STALL_TIMEOUT:-1800}"
+  case "$t" in ''|0|*[!0-9]*) return 0 ;; esac
+  now="$(date +%s)"
+  [ "$SS_LAST" = 0 ] && SS_LAST="$now"
+  set -- $(accepted_counts "$1")
+  cnt="${1:-0}"; maxc="${2:-0}"
+  if [ "$cnt" -gt 0 ] || [ "$maxc" -gt "$SS_MAX" ]; then
+    SS_LAST="$now"
+  fi
+  [ "$maxc" -gt 0 ] && SS_MAX="$maxc"
+  if [ $((now - SS_LAST)) -ge "$t" ]; then
+    echo "=== no new accepted share for $((now - SS_LAST))s (SHARE_STALL_TIMEOUT=${t}) ==="
+    return 1
+  fi
+  return 0
 }
 
 # Reported hashrate in TH/s: prints "<median> <samples>". Each miner prints
