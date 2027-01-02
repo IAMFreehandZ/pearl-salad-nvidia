@@ -25,6 +25,20 @@ DOCKERFILE = Path(__file__).resolve().parent.parent / "Dockerfile"
 
 MINERS = [
     {
+        "key": "GREEN",
+        "name": "redPeaRL green",
+        "repo": "redPeaRL-miner/redpearl-miner-releases-nvidia",
+        "asset": lambda v: f"redpearl-miner-{v}-linux-x64.tar.gz",
+        # Only the GeForce-edition "-green" releases of that repo.
+        "tag_suffix": "-green",
+    },
+    {
+        "key": "REDPEARL",
+        "name": "redPeaRL Radeon",
+        "repo": "redPeaRL-miner/redpearl-miner-releases",
+        "asset": lambda v: f"redpearl-miner-{v}-linux-x64.tar.gz",
+    },
+    {
         "key": "PEAK",
         "name": "peakminer",
         "repo": "peakminer/peakminer",
@@ -67,6 +81,20 @@ def fetch_latest_release(repo: str) -> dict:
     req = urllib.request.Request(url, headers=github_headers())
     with urllib.request.urlopen(req, timeout=30) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def fetch_latest_release_with_suffix(repo: str, suffix: str) -> dict | None:
+    """Newest published (non-draft, non-prerelease) release whose tag ends in suffix."""
+    url = f"https://api.github.com/repos/{repo}/releases?per_page=100"
+    req = urllib.request.Request(url, headers=github_headers())
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        releases = json.loads(resp.read().decode("utf-8"))
+    for rel in releases:
+        if rel.get("draft") or rel.get("prerelease"):
+            continue
+        if str(rel.get("tag_name", "")).endswith(suffix):
+            return rel
+    return None
 
 
 def compute_sha256(url: str) -> str:
@@ -137,10 +165,19 @@ def main() -> int:
             return 1
 
         try:
-            rel = fetch_latest_release(miner["repo"])
+            if miner.get("tag_suffix"):
+                rel = fetch_latest_release_with_suffix(miner["repo"], miner["tag_suffix"])
+            else:
+                rel = fetch_latest_release(miner["repo"])
         except urllib.error.URLError as exc:
             print(f"ERROR: failed to query {miner['repo']}: {exc}", file=sys.stderr)
             return 1
+        if rel is None:
+            print(
+                f"WARNING: {miner['repo']} has no release with a tag ending in {miner['tag_suffix']!r}; skipping",
+                file=sys.stderr,
+            )
+            continue
 
         tag = rel.get("tag_name", "")
         latest_ver = tag.lstrip("v")

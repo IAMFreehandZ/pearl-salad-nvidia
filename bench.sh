@@ -26,7 +26,8 @@ trap cleanup TERM INT
 ship_start
 check_wallet
 
-MINERS="${MINERS:-peak srb bz krig wildrig}"
+# MINERS (user override) or the per-vendor default is chosen by select_miners
+# after the GPU vendor is known.
 BENCH_SECONDS="${BENCH_SECONDS:-300}"
 BENCH_SKIP_SAMPLES="${BENCH_SKIP_SAMPLES:-2}"
 BENCH_THEN="${BENCH_THEN:-mine}"
@@ -37,6 +38,7 @@ PEAK_STATUS_INTERVAL="${PEAK_STATUS_INTERVAL:-30}"
 LOG=/tmp/miner.log
 RESULTS=/tmp/bench.results
 
+detect_vendor
 echo "=== pearl-salad-bench ($MINER_VENDOR) image version: ${IMAGE_VERSION:-unknown} ==="
 gpu_check
 if [ -z "$GPU_DESC" ]; then
@@ -45,6 +47,7 @@ if [ -z "$GPU_DESC" ]; then
 fi
 resolve_pool
 pool_check_or_reallocate
+select_miners
 echo "=== Benchmark: $BENCH_SECONDS s per miner, order: $MINERS ==="
 
 : > "$RESULTS"

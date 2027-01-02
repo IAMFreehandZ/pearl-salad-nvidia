@@ -33,7 +33,7 @@ jobs:
           docker run --rm --entrypoint sh "$IMG" -c '
             set -e
             apt-get update -qq >/dev/null && apt-get install -y -qq binutils file >/dev/null
-            for b in /opt/peak/peakminer /opt/krig/krig-miner /opt/srb/SRBMiner-MULTI /opt/bz/bzminer /opt/wildrig/wildrig-multi; do
+            for b in /opt/green/redpearl-miner /opt/redpearl/redpearl-miner /opt/peak/peakminer /opt/krig/krig-miner /opt/srb/SRBMiner-MULTI /opt/bz/bzminer /opt/wildrig/wildrig-multi; do
               [ -e "$b" ] || continue
               echo "=================================================================="
               echo "== $b"
@@ -51,5 +51,5 @@ jobs:
             echo "== CUDA toolkit libraries present in this image (the runtime layer):"
             ls /usr/local/cuda*/lib64 2>/dev/null | grep -E "^lib" | head -40 | sed "s/^/     /"
             echo "== image size breakdown:"
-            du -sh /usr/local/cuda* /opt/* 2>/dev/null | sed "s/^/     /"
+            du -sh /usr/local/cuda* /opt/* /opt/rocm-* 2>/dev/null | sed "s/^/     /"
           '

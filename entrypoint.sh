@@ -19,15 +19,18 @@ trap cleanup TERM INT
 ship_start
 check_wallet
 
-MINERS="${MINERS:-peak srb bz krig wildrig}"
+# MINERS (user override) or the per-vendor default is chosen by select_miners
+# after the GPU vendor is known.
 # Pearl shares are STARK proofs; on a weak card at a not-yet-adjusted pool
 # difficulty the first one can take several minutes, so give it 10.
 NO_SHARE_TIMEOUT="${NO_SHARE_TIMEOUT:-600}"
 LOG=/tmp/miner.log
 
+detect_vendor
 echo "=== pearl-salad ($MINER_VENDOR) image version: ${IMAGE_VERSION:-unknown} ==="
 gpu_check
 gpu_class_check
+select_miners
 echo "=== miner order: $MINERS ==="
 resolve_pool
 pool_check_or_reallocate
@@ -59,6 +62,7 @@ run_miner() {
     if [ "$confirmed" -eq 0 ] && has_accepted "$LOG"; then
       confirmed=1
       echo "=== [$name] ACCEPTED SHARE - this miner works on this node ==="
+      share_stall_reset
     fi
     if [ "$alive" -eq 0 ]; then
       wait "$pipeline_pid" 2>/dev/null
@@ -73,6 +77,11 @@ run_miner() {
     if [ "$confirmed" -eq 1 ]; then
       # Hashrate floor (common.sh) reads this pass's miner lines first.
       hashrate_floor_tick "$name" "$pipeline_pid" "$LOG"
+      if ! share_stall_tick "$LOG"; then
+        echo "=== [$name] stopped getting accepted shares - killing and trying next miner ==="
+        kill_miner "$name" "$pipeline_pid"
+        return 1
+      fi
       # Miner output keeps flowing to Salad's log via tee's stdout; the file
       # copy is only needed for the share check, so keep it from growing
       # (a few MB/day otherwise, for nothing).

@@ -1,22 +1,26 @@
-# Pearl (PRL) GPU miner container for SaladCloud — NVIDIA GPUs
+# Pearl (PRL) GPU miner container for SaladCloud — NVIDIA and AMD RDNA4 GPUs
 
 Container image for SaladCloud **NVIDIA** GPU classes (RTX 3060 through
-RTX 5090) that mines [Pearl](https://pearlchain.live/) (PRL) on the
+RTX 5090) and **AMD RDNA4** GPU classes (RX 9070 XT, RX 9060 XT) that mines [Pearl](https://pearlchain.live/) (PRL) on the
 **pearlhash** proof-of-useful-work algorithm. Sibling of
 [pearl-salad](https://github.com/pvandenburg1234-eng/pearl-salad), the AMD /
-ROCm image: same miner-probing entrypoint, CUDA base instead of ROCm.
+ROCm image: same miner-probing entrypoint. One image serves both: at start it
+checks which GPU it can see and uses the NVIDIA or the AMD miner set (see
+[GPU vendor detection](#gpu-vendor-detection)).
 
 NVIDIA is where pearlhash runs best. Public benchmarks (TH/s): RTX 5090 ~320,
 RTX 4090 ~230–290, RTX 5080 ~183, RTX 5070 Ti ~137, RTX 3080 ~105. For
 comparison the best AMD card, the RX 9070 XT, does ~71.
 
-It bundles four miners and auto-selects the first one that produces an
-accepted share on the node it lands on. The default order is `peak srb bz krig`,
-giving **PeakMiner** first priority on NVIDIA RTX 30xx–50xx (and 20xx) GPUs and
-falling back to SRBMiner → BzMiner → krig-miner:
+It bundles six miners and auto-selects the first one that produces an
+accepted share on the node it lands on. The default order is
+`green peak srb bz krig` on NVIDIA and `redpearl srb krig` on AMD.
 
+0. [redPeaRL GeForce edition](https://github.com/redPeaRL-miner/redpearl-miner-releases-nvidia/releases/tag/v8.0.1-green)
+   (`green`) — pearlhash on NVIDIA RTX 50xx (compute capability 12.0), 1%
+   devfee. Skipped on other cards.
 1. [PeakMiner](https://github.com/peakminer/peakminer) — pearlhash on NVIDIA
-   RTX 20xx/30xx/40xx/50xx (2% devfee). First priority by default; standalone
+   RTX 20xx/30xx/40xx/50xx (2% devfee). Standalone
    Linux binary with CUDA 12 runtime bundled and auto-detected TLS/SSL.
    Automatically skipped on unsupported GTX 10xx/16xx cards so fallback starts
    immediately.
@@ -34,6 +38,10 @@ falling back to SRBMiner → BzMiner → krig-miner:
    **Verified on a Salad RTX 3080 Ti 2026-09-24**: 20.8 TH/s on the same
    power-capped host, `ampere-sm86-direct` profile. Its device table is the
    only place any miner shows the card's clocks and power under Salad.
+5. [redPeaRL Radeon edition](https://github.com/redPeaRL-miner/redpearl-miner-releases/releases/tag/v0.7.0-beta.8.8)
+   (`redpearl`) — pearlhash on AMD RX 9070 XT / RX 9060 XT (RDNA4), 1% devfee.
+   The image includes the ROCm runtime it needs. Skipped on other cards.
+
 WildRig-Multi is **not included** in this image (it is in the AMD sibling).
 It is OpenCL-only, with no CUDA path, and NVIDIA's WSL driver ships no OpenCL:
 `clinfo` lists zero platforms on Salad NVIDIA nodes, SRBMiner and BzMiner both
@@ -135,7 +143,7 @@ Portal → **Container Groups → Deploy**:
 |---|---|
 | Image | `ghcr.io/<you>/pearl-salad-nvidia:v0.1.0` — pin a release tag, not `:latest`, so a Batch reallocation can't pull an untested build |
 | Replicas | `1` for testing |
-| GPU | an **NVIDIA** class. RTX 40 / 50 series give the best TH/s per dollar. Don't put AMD classes in the same group; use `pearl-salad` for those. |
+| GPU | an **NVIDIA** class (RTX 40 / 50 series give the best TH/s per dollar) or an **AMD RDNA4** class (RX 9070 XT, RX 9060 XT). The image detects the vendor at start. |
 | vCPU / RAM | 2 vCPU / 4 GB |
 | Storage | smallest |
 | Priority | Batch |
@@ -149,11 +157,15 @@ Environment variables:
 | `WALLET` | your Pearl address (`prl1p…`) — **required** |
 | `POOL` | `stratum+ssl://prl.kryptex.network:8048` (default; Kryptex, 1% fee, dashboard at `pool.kryptex.com/prl`). TLS on 8048 because krig-miner refuses plain TCP; the other miners get `--tls` / `stratum+ssl://` from the same URL. If you set the plain port 7048, krig is silently given 8048. Kryptex is the only pool krig-miner will talk to, and 1% pool fee + krig's 0% devfee beats any 0% pool + SRBMiner's 2% devfee. The **region is auto-selected** at startup by TCP latency from the node (`prl prl-us prl-eu prl-br prl-sg prl-hk prl-ru prl-ae`); the log shows the probe results. Set `POOL_AUTO=0` to use `POOL` exactly as given. Alternative: HeroMiners, `stratum+tcp://ca.pearl.herominers.com:1200` (0% fee, PPS+; regions `ca us us2 us3 de es fi fr ru tr hk sg kr au br` are auto-probed the same way; krig is skipped there and SRBMiner takes over). |
 | `WORKER` | optional label; Salad's machine id is used if unset |
-| `MINERS` | order to try, default `peak srb bz krig` (PeakMiner first for NVIDIA RTX 30xx–50xx). Pin one with e.g. `MINERS=peak` or `MINERS=srb` |
+| `MINERS` | order to try. Unset by default: the detected vendor's default is used, `MINERS_NVIDIA` on NVIDIA and `MINERS_AMD` on AMD. If set, it is used as given, minus miners that cannot run on the detected vendor (logged). Pin one with e.g. `MINERS=peak` or `MINERS=srb` |
+| `MINERS_NVIDIA` | default order on NVIDIA, `green peak srb bz krig` |
+| `MINERS_AMD` | default order on AMD, `redpearl srb krig` |
+| `GPU_VENDOR` | unset. `nvidia` or `amd` skips detection and uses that vendor |
 | `NO_SHARE_TIMEOUT` | seconds a miner gets to produce an accepted share before the next is tried (default `600` — Pearl shares are STARK proofs and the first one can be slow on weak cards) |
+| `SHARE_STALL_TIMEOUT` | once a miner has shares, seconds without a new accepted share before it is killed and the next is tried (default `1800`, `0` disables) |
 | `POOL_CHECK` | `1`. After the region is picked, open a TLS connection to the pool and verify its certificate (curl, 8 s). No handshake at all, not even to the global `prl.kryptex.network:8048`, means the host cannot reach the pool, and the replica is handed back to Salad right away instead of paying `NO_SHARE_TIMEOUT` per miner for nothing (a 5070 Ti Laptop host did exactly that: TCP fine, every TLS connect failed, GPU idle). Handshake works but the certificate does not verify means something on the host's network intercepts TLS: SRBMiner and BzMiner mine through it, krig refuses such a pool as "not the official Kryptex PRL pool", so krig is skipped on that host and the next miner starts. `0` disables. |
 | `MAX_FAILED_PASSES` | `1`. Full passes through `MINERS` with no accepted share from any miner that ran, after which the replica is handed back to Salad (one pass is `NO_SHARE_TIMEOUT` x the miners that ran). Before this the loop retried forever on a node that could not mine. A pass where every miner was skipped is a configuration error and is retried, not reallocated. Off Salad it just keeps retrying. |
-| `PEAK_EXTRA_ARGS` / `KRIG_EXTRA_ARGS` / `SRB_EXTRA_ARGS` / `BZ_EXTRA_ARGS` / `WILDRIG_EXTRA_ARGS` | optional extra flags per miner |
+| `REDPEARL_EXTRA_ARGS` / `GREEN_EXTRA_ARGS` / `PEAK_EXTRA_ARGS` / `KRIG_EXTRA_ARGS` / `SRB_EXTRA_ARGS` / `BZ_EXTRA_ARGS` / `WILDRIG_EXTRA_ARGS` | optional extra flags per miner |
 | `AXIOM_TOKEN` | optional; an Axiom **ingest** token (add it as a secret in Salad). When set, the container posts its own log (the `===` lines and the miner output) to Axiom every `SHIP_INTERVAL` seconds (default `10`), in the same record shape as Salad's Axiom forwarder (`@timestamp`, `log.message`, `resource.labels.*` from Salad's `SALAD_*` variables) plus `via=container`. Written because Salad's external-logging forwarder stopped delivering on 2026-09-25. Line times are the post time (up to `SHIP_INTERVAL` late). Shipping never stops mining: failed posts are retried, rejected ones dropped. `AXIOM_DATASET` (default `salad-prl`) and `AXIOM_HOST` (default `us-east-1.aws.edge.axiom.co`; `api.axiom.co` does not serve this ingest path) override the target. If Salad's own Axiom logging also works on the group, lines arrive twice; use one or the other. |
 | `LOG_SHIP` | `1`. `0` turns the log shipping off even when `AXIOM_TOKEN` is set. |
 | `POWER_CAP_MIN_PCT` | `70`. At startup the entrypoint reads the card's current power limit and its default from `nvidia-smi`. Below this percentage the host has power-capped the card (a 3080 Ti at 176 W of 350 W hashed ~20 TH/s instead of ~116) and the replica is handed back to Salad for a different node. Salad excludes a rejected node from the group for a while, so keep this loose. |
@@ -266,7 +278,7 @@ worker figure is what actually pays.
 |---|---|---|
 | `BENCH_SECONDS` | `300` | mining window per miner |
 | `BENCH_SKIP_SAMPLES` | `2` | warm-up hashrate reports ignored before taking the median |
-| `MINERS` | all four | which miners to test, in order |
+| `MINERS` | the detected vendor's default order | which miners to test, in order |
 | `BENCH_THEN` | `mine` | `mine` with the winner, `hold` (idle `BENCH_HOLD` s, then exit) or `exit` (Salad restarts the container, so stop the group once you've read the table) |
 
 The hashrate parser and share counter are verified against the real output of
@@ -297,6 +309,7 @@ first verified build.
 
 | Version | Date | Notes |
 |---|---|---|
+| v1.8.0 | 2026-12-31 | Added redPeaRL GeForce edition 8.0.1-green (`green`, NVIDIA RTX 50xx) and redPeaRL Radeon edition 0.7.0-beta.8.8 (`redpearl`, AMD RX 9070 XT / 9060 XT), both 1% devfee, SHA-256 verified and tracked by `update-miners.py`. One image for NVIDIA and AMD: the GPU vendor is detected at start (override `GPU_VENDOR`). Periodic no-share check while mining (`SHARE_STALL_TIMEOUT`). |
 | v1.7.0 | 2026-12-08 | Added PeakMiner 2.22.3 as first priority for NVIDIA RTX 30xx–50xx (`MINERS="peak srb bz krig"`), updated SRBMiner 3.9.3, BzMiner 100.93, and krig-miner 1.8.2 (all SHA-256 verified), added PeakMiner parser tests (`tests/miner-parsers.sh`), and added automated daily/manual miner updates & GHCR rebuilds (`update-miners.yml` + `scripts/update-miners.py`). |
 | v1.6.1 | 2026-09-26 | Log shipping posts at once (and waits up to 5 s for the post) before asking Salad to reallocate, and first thing on SIGTERM. v1.6.0 lost the last seconds of a rejected node's log - the lines that say why it was rejected - because Salad stops the container before the next 10 s post (seen on 5070 Ti Laptop machine 323f6072, whose network cannot complete TLS to the pool). Same scripts as pearl-salad v1.4.1. |
 | v1.6.0 | 2026-09-26 | In-container log shipping to Axiom (`AXIOM_TOKEN`, off with `LOG_SHIP=0`), because Salad's external-logging forwarder has delivered nothing since 12:32 UTC 25 Sep while the portal and the containers' own network work. Same `common.sh`/`entrypoint.sh`/`bench.sh` as pearl-salad v1.4.0. |
@@ -314,11 +327,32 @@ first verified build.
 | v0.2.0 | 2026-09-23 | Base → CUDA 12.8.1 (Salad's RTX 50-series requirement) with the driver-version gate cleared so older 30/40-series nodes start. Entrypoint hardening as pearl-salad v1.1.0 (bounded log, SIGTERM, restart-after-shares, stricter share detector, timeout 600). BzMiner 100.36. Still unverified on NVIDIA. |
 | v0.1.0 | 2026-09-23 | First release. Same entrypoint as pearl-salad v1.0.0; unverified on NVIDIA |
 
+## GPU vendor detection
+
+At start, `entrypoint.sh` and `bench.sh` call `detect_vendor` and log the result,
+for example `=== GPU vendor: amd (rocminfo lists gfx1201) ===`:
+
+1. `GPU_VENDOR=nvidia` or `GPU_VENDOR=amd` is used as given.
+2. NVIDIA if `nvidia-smi` lists an NVIDIA card.
+3. AMD if `/dev/kfd` and a `/dev/dri` render node exist, if `rocminfo` or
+   `rocm-smi` lists a gfx target, if Salad's AMD runtime markers are present
+   (`HSA_ENABLE_DXG_DETECTION` or `/opt/rocm-host/lib/librocdxg*`), or if sysfs
+   lists a PCI device with vendor `0x1002`.
+4. If both are seen, NVIDIA is used and the log says AMD was also seen.
+5. If neither is seen, an inherited `MINER_VENDOR` is kept, otherwise NVIDIA,
+   and the GPU readiness check decides what to do.
+
+`select_miners` then picks the order: `MINERS` if set (minus miners that cannot
+run on the detected vendor: `green` and `peak` on AMD, `redpearl` on NVIDIA),
+otherwise `MINERS_NVIDIA` (default `green peak srb bz krig`) or `MINERS_AMD`
+(default `redpearl srb krig`). The image does not set `MINERS` or
+`MINER_VENDOR`.
+
 ## Automatic miner updates
 
 `.github/workflows/update-miners.yml` checks GitHub Releases daily at 06:00 UTC
 (and on-demand via **Actions → update-miners → Run workflow**) for newer
-versions of PeakMiner, SRBMiner-MULTI, BzMiner, and krig-miner using
+versions of redPeaRL green, redPeaRL Radeon edition, PeakMiner, SRBMiner-MULTI, BzMiner, and krig-miner using
 `scripts/update-miners.py`.
 
 When any miner has a new release:
@@ -344,11 +378,12 @@ that release until you update the tag.
 
 ## Files
 
-- `Dockerfile` — image definition (CUDA 12.8 *base* image + PeakMiner, SRBMiner, BzMiner, krig-miner); two stages, `miner` (production) and `bench`
-- `scripts/update-miners.py` — checks GitHub Releases for all four miners and updates `Dockerfile` versions + SHA-256 checksums
+- `Dockerfile` — image definition (CUDA 12.8 *base* image on Ubuntu 24.04 + ROCm HIP runtime libraries + redPeaRL green, redPeaRL Radeon edition, PeakMiner, SRBMiner, BzMiner, krig-miner); two stages, `miner` (production) and `bench`
+- `scripts/update-miners.py` — checks GitHub Releases for all six miners and updates `Dockerfile` versions + SHA-256 checksums
 - `.github/workflows/update-miners.yml` — daily/manual workflow that updates `Dockerfile` and triggers `build.yml` to push fresh GHCR packages
 - `.github/workflows/inspect.yml` — on-demand: prints what each bundled miner links against and dlopens, for deciding what the image must ship
-- `common.sh` — shared by both entrypoints: GPU check, pool region probe, miner commands, share detector, hashrate parser
+- `tests/vendor-detect.sh` — GPU vendor detection and per-vendor miner order, with stubbed `nvidia-smi` / `rocminfo`
+- `common.sh` — shared by both entrypoints: GPU vendor detection, GPU check, pool region probe, miner commands, share detector, hashrate parser
 - `entrypoint.sh` — production: miner selection by accepted shares
 - `bench.sh` — benchmark image: hashrate table + `MINERS=` recommendation
 - `.github/workflows/build.yml` — tests, builds, and pushes to GHCR on every push to `main`, release tag, or `update-miners.yml` run
